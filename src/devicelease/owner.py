@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from devicelease import t3
 
 HUMAN = "me"
-AGENT_NAMES = ("claude", "codex", "opencode")
+AGENT_NAMES = ("claude", "codex", "opencode", "pi")
 
 
 @dataclass(frozen=True)
@@ -15,6 +15,7 @@ class Owner:
     t3_thread: str | None = None
     aliases: tuple[str, ...] = ()
     claude_session: str | None = None
+    pi_session: str | None = None
 
     @property
     def human(self) -> bool:
@@ -40,6 +41,14 @@ def resolve_owner(explicit: str | None = None, env=None) -> Owner:
             return Owner(f"t3:{thread}", t3_thread=thread, aliases=(session,),
                          claude_session=session)
         return Owner(session, claude_session=session)
+    # Pi resumes a session in a new process, so the session ID names the owner. The Pi process
+    # still ends the claim: the devicelease extension releases on shutdown, and a crash leaves a
+    # dead PID behind.
+    pi_session = env.get("PI_SESSION_ID")
+    if pi_session:
+        pid = find_agent_ancestor()
+        return Owner(f"pi:{pi_session}", pid, process_start(pid) if pid else None,
+                     pi_session=pi_session)
     named = env.get("DEVICELEASE_OWNER")
     if named:
         return Owner(named)

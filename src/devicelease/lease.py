@@ -181,8 +181,10 @@ class Lease:
 
     @property
     def messageable(self) -> bool:
-        """Whether a SendMessage can reach this owner: a Claude Code session outside T3 Code."""
-        return bool(self.owner.claude_session) and not self.owner.t3_thread
+        """Whether a message can reach this owner: a Claude Code session outside T3 Code, or a Pi
+        session, whose devicelease extension polls for hand-offs."""
+        return (bool(self.owner.claude_session) and not self.owner.t3_thread) \
+            or bool(self.owner.pi_session)
 
     def queue_hint(self, args: str, subject: str = "it") -> str:
         """How this owner waits for a device, worded for where it runs."""
@@ -645,7 +647,7 @@ class Lease:
         or refreshes it when it exists. Returns the claim or the entry when it has to wait, and
         whether this owner already held the claimed device."""
         if not wait and not self.messageable:
-            where = "In T3 Code" if self.owner.t3_thread else "Outside a Claude Code session"
+            where = "In T3 Code" if self.owner.t3_thread else "Outside a Claude Code or Pi session"
             raise LeaseError(f"{where} nothing can message you when the device is free; "
                              f"pass --wait and run the command in the background")
         if target:

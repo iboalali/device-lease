@@ -2,7 +2,7 @@
 
 Shared Android device claims for agent sessions.
 
-Several coding agents on one machine (Claude Code in a terminal, Claude Code in T3 Code, opencode) often want the same phone or emulator. devicelease gives each session a way to see which devices exist, claim one for the length of its work, and leave the others alone. Hooks block device commands on a device the session has not claimed, and claims end on their own when a session or T3 Code thread is done.
+Several coding agents on one machine (Claude Code in a terminal, Claude Code in T3 Code, Pi, opencode) often want the same phone or emulator. devicelease gives each session a way to see which devices exist, claim one for the length of its work, and leave the others alone. Hooks block device commands on a device the session has not claimed, and claims end on their own when a session or T3 Code thread is done.
 
 Linux only, Android only (physical devices and emulators), Python 3.11 or newer with no dependencies.
 
@@ -68,6 +68,7 @@ When a device is taken, the message says how to wait for it, worded for where th
 |---|---|---|
 | Claude Code inside T3 Code | `devicelease queue <id> --wait`, run with Bash `run_in_background`, then the agent ends its turn | The command exits when the device is yours, which wakes the thread. A running background command keeps the thread alive past T3 Code's 30-minute idle limit. |
 | Claude Code in a terminal | `devicelease queue <id>`, then keep working | A message from a headless `claude -p --model haiku` run, sent by `devicelease watch` |
+| Pi | `devicelease queue <id>`, then keep working | The devicelease extension checks for a hand-off every 15 seconds and starts a turn with the message, after booting a pool emulator |
 | Codex, opencode, scripts | `devicelease queue <id> --wait` | The command returns |
 
 - `--wait` exits 0 with `<id> is free and now yours (serial ...)`, 3 with "still queued" after 115 minutes (below the 2-hour limit of a background command, run it again to keep the place), and 1 when the entry ended. Ctrl-C leaves the queue.
@@ -86,6 +87,7 @@ When a device is taken, the message says how to wait for it, worded for where th
 | Claude Code inside T3 Code | the thread, `t3:<thread id>` | the thread is settled, archived or deleted |
 | Claude Code in a terminal | the session ID | the session exits, or 30 minutes pass without a heartbeat |
 | `DEVICELEASE_OWNER=<name>` set | that name | 30 minutes pass without a heartbeat |
+| Pi | `pi:<session id>` | Pi exits or switches to another session, or 30 minutes without a heartbeat |
 | Codex or opencode | `pid:<agent process>` | the agent process exits, or 30 minutes without a heartbeat |
 | `--owner me` | you, by hand | the phone is unplugged or the emulator closes |
 
@@ -159,6 +161,23 @@ Nothing to set up beyond the Claude Code hooks. devicelease reads T3 Code's data
 
 T3 Code's database layout and session naming are not a public API. If a T3 Code update changes them, devicelease prints a warning and falls back to the 30-minute heartbeat.
 
+### Pi
+
+```sh
+scripts/install-pi-extension
+```
+
+This links `pi/devicelease.ts` into `~/.pi/agent/extensions/` (or `$PI_CODING_AGENT_DIR/extensions/`). Pi loads it on the next start, or on `/reload`. The extension runs the same `devicelease hook` handlers as Claude Code, with `PI_SESSION_ID` in the environment:
+
+- **Before every `bash` call** the same check as `pre-bash`. A command that needs approval (`DEVICELEASE_USER_REQUESTED=1`) asks in a Pi confirm dialog, and is blocked when Pi runs without a UI (`pi -p`).
+- **Before every `write` and `edit` call** the same check as `pre-write`.
+- **After every `bash` call** the session's claims are refreshed, and a hand-off notice is added to the tool result.
+- **Every 15 seconds** the session checks for a device the queue handed it (`devicelease hook pi-handoffs`). Pi has no way in from outside, so this replaces the message the watcher sends to Claude Code. It boots a pool emulator first, and starts a turn with the result.
+- **When the session ends** (quit, `/new`, `/resume`, fork) its claims are released and it leaves the queue. `/reload` keeps them.
+- The extension removes `CLAUDE_CODE_SESSION_ID` from Pi's environment, so a Pi started from a Claude Code shell does not act as that Claude Code session.
+
+A hook that fails, times out or prints nothing lets the tool call through, as in Claude Code.
+
 ### Agent instructions
 
 Tell agents about devicelease in their global instructions (`~/.claude/AGENTS.md` or `CLAUDE.md` for Claude Code, `~/.config/opencode/AGENTS.md` for opencode, `~/.codex/AGENTS.md` for Codex), and let `devicelease help` carry the details, for example:
@@ -175,7 +194,7 @@ Devices and emulators on this machine are shared between agent sessions. `device
 - Never create, delete or change an emulator or a system image. Use an existing emulator, and queue for a busy one.
 ```
 
-Codex and opencode only get these instructions. Nothing blocks them, because the hooks exist in Claude Code only.
+Codex and opencode only get these instructions. Nothing blocks them, because the hooks exist in Claude Code and Pi only. Pi reads `~/.pi/agent/AGENTS.md`.
 
 ### Scripts and other tools
 

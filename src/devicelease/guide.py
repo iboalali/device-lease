@@ -2,8 +2,8 @@ GUIDE = """\
 devicelease: shared Android device claims for agent sessions
 
 Android devices and emulators on this machine are shared between agent sessions.
-devicelease records which session holds which device. In Claude Code, hooks block
-device commands on a device your session has not claimed.
+devicelease records which session holds which device. In Claude Code and Pi, hooks
+block device commands on a device your session has not claimed.
 
 USE A DEVICE
 
@@ -53,6 +53,9 @@ WHEN THE DEVICE IS TAKEN
   Claude Code in a terminal
       Run `devicelease queue <id>`, then keep working or end your turn. A message
       from devicelease arrives when the device is yours. `--wait` works here too.
+  Pi
+      Run `devicelease queue <id>`, then keep working or end your turn. A message
+      from devicelease starts a turn when the device is yours.
   Codex, opencode, scripts
       Run `devicelease queue <id> --wait`. It blocks until the device is yours.
 
@@ -160,6 +163,8 @@ WHO OWNS A CLAIM, AND WHEN IT ENDS
   Claude Code in a terminal    the session, until it exits or 30 minutes pass
                                without a heartbeat
   DEVICELEASE_OWNER=<name>     that name, until 30 minutes pass without a heartbeat
+  Pi                           the session, until Pi exits or 30 minutes pass
+                               without a heartbeat
   Codex, opencode              the agent process, until it exits or 30 minutes pass
                                without a heartbeat
   --owner me                   you, by hand, until the phone is unplugged or the

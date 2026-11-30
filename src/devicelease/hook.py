@@ -1,4 +1,5 @@
-"""Claude Code hook handlers. Each reads the hook's JSON from stdin.
+"""Claude Code hook handlers. Each reads the hook's JSON from stdin. The Pi extension in
+`pi/devicelease.ts` calls the same handlers with the same JSON.
 
 A hook that fails must not block the session's tools, so every handler fails open: errors go to
 stderr and the tool call proceeds.
@@ -15,6 +16,7 @@ from devicelease.bashparse import EXPLICIT, IMPLICIT, INVENTORY, USER_REQUESTED,
 from devicelease.claims import Claim
 from devicelease.devices import EMULATOR, STOPPED, DiscoveryError, find
 from devicelease.lease import Lease, LeaseError
+from devicelease.queue import MESSAGE
 
 GUIDE = ("Run `devicelease list`, claim a device with `devicelease claim <id>` "
          "(or `devicelease claim --any`), then target it: `adb -s <serial>`, "
@@ -40,7 +42,10 @@ HUB_EMULATOR_ARGS = ["-no-window", "-no-audio"]
 
 
 def _lease(data: dict) -> Lease:
-    env = {"CLAUDE_CODE_SESSION_ID": data["session_id"]} if data.get("session_id") else {}
+    # Pi's extension passes PI_SESSION_ID in the environment rather than a session_id field.
+    env = {"CLAUDE_CODE_SESSION_ID": data["session_id"]} if data.get("session_id") \
+        else {"PI_SESSION_ID": os.environ["PI_SESSION_ID"]} if os.environ.get("PI_SESSION_ID") \
+        else {}
     return Lease.create(env=env, cwd=data.get("cwd"))
 
 
@@ -261,6 +266,30 @@ def heartbeat(data: dict) -> None:
         }}, sys.stdout)
 
 
+def pi_handoffs(data: dict) -> None:
+    """Tells a Pi session about devices the queue handed it, booting a pool emulator that came
+    stopped, and about named entries whose emulator failed. Pi has no way in from outside, so
+    its extension calls this on a timer, and starts a turn with the text."""
+    lease = _lease(data)
+    texts = []
+    for entry in lease.queue.all():
+        mine = lease.is_mine(entry) and entry.mode == MESSAGE
+        failure = wipe.failed(entry.target) if mine and entry.target else None
+        if failure:
+            texts.append("you are no longer queued: "
+                         + lease.out_of_rotation_message(entry.target, failure))
+            with lease.store.lock():
+                lease.queue.delete(entry.id)
+    for claim in lease.take_handoff_notices():
+        try:
+            text = notify.message_text(lease.boot_handed(claim))
+            texts.append(text.removeprefix("devicelease: "))
+        except LeaseError as e:
+            texts.append(f"the queue handed you {claim.device}, but: {e}")
+    if texts:
+        json.dump({"message": "devicelease: " + " ".join(texts)}, sys.stdout)
+
+
 def session_end(data: dict) -> None:
     lease = _lease(data)
     # T3 Code stops a thread's idle `claude` process after about 30 minutes and starts a new one
@@ -294,6 +323,7 @@ HANDLERS = {
     "post-device-close": post_device_close,
     "heartbeat": heartbeat,
     "session-end": session_end,
+    "pi-handoffs": pi_handoffs,
 }
 
 

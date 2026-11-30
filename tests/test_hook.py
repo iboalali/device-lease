@@ -365,6 +365,47 @@ class HookTest(unittest.TestCase):
         self.hook("heartbeat", tool_name="Bash")
         self.assertNotEqual(json.loads(claim_file.read_text())["heartbeatAt"], "2000-01-01T00:00:00Z")
 
+    def pi_cli(self, *args, session="pi-1"):
+        env = dict(self.env, PI_SESSION_ID=session)
+        return subprocess.run([sys.executable, "-m", "devicelease", *args], cwd=self.workdir,
+                              env=env, capture_output=True, text=True, timeout=30)
+
+    def pi_hook(self, name, session="pi-1", **payload):
+        data = {"cwd": str(self.workdir), **payload}
+        result = subprocess.run([sys.executable, "-m", "devicelease", "hook", name],
+                                input=json.dumps(data), env=dict(self.env, PI_SESSION_ID=session),
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        return json.loads(result.stdout) if result.stdout else None
+
+    def test_pi_session_owns_its_claims(self):
+        self.pi_cli("claim", "uitest_api37")
+        self.assertEqual(self.holders(), {"uitest_api37": "pi:pi-1"})
+        command = {"command": "adb -s emulator-5554 shell ls"}
+        self.assertIsNone(self.pi_hook("pre-bash", tool_input=command))
+        output = self.pi_hook("pre-bash", session="pi-2", tool_input=command)
+        self.assertEqual(output["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.assertIn("taken by pi:pi-1", output["hookSpecificOutput"]["permissionDecisionReason"])
+
+    def test_pi_session_end_releases_only_its_claims(self):
+        self.pi_cli("claim", "uitest_api37")
+        self.cli("claim", "0A1B2C3D4E")
+        self.pi_hook("session-end")
+        self.assertEqual(self.holders(), {"0A1B2C3D4E": "session-a"})
+
+    def test_pi_hears_about_a_queue_handoff(self):
+        self.cli("claim", "uitest_api37")
+        queued = self.pi_cli("queue", "uitest_api37")
+        self.assertEqual(queued.returncode, 0, queued.stderr)
+        self.assertIn("A message arrives", queued.stdout)
+        self.assertIsNone(self.pi_hook("pi-handoffs"))
+        self.cli("release")
+        self.assertEqual(self.holders(), {"uitest_api37": "pi:pi-1"})
+        output = self.pi_hook("pi-handoffs")
+        self.assertIn("uitest_api37 is free and now yours", output["message"])
+        self.assertIsNone(self.pi_hook("pi-handoffs"))
+
     def test_broken_input_fails_open(self):
         result = subprocess.run([sys.executable, "-m", "devicelease", "hook", "pre-bash"],
                                 input="not json", env=self.env, capture_output=True, text=True)

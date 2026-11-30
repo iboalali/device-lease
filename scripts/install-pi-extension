@@ -1,0 +1,9 @@
+#!/bin/sh
+# Links the devicelease extension into Pi's global extensions folder. Pi loads it on the next
+# start, or on /reload in a running session.
+set -eu
+repo=$(cd "$(dirname "$0")/.." && pwd)
+dir="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/extensions"
+mkdir -p "$dir"
+ln -sfn "$repo/pi/devicelease.ts" "$dir/devicelease.ts"
+echo "Linked $dir/devicelease.ts -> $repo/pi/devicelease.ts"

@@ -36,6 +36,10 @@ class OwnerTest(unittest.TestCase):
         self.assertEqual(owner.t3_thread, "thread-1")
         self.assertEqual(owner.ids, ("t3:thread-1", "session-1"))
 
+    def test_pi_session_owns_the_claim(self):
+        owner = resolve_owner(None, {"PI_SESSION_ID": "abc", "DEVICELEASE_OWNER": "x"})
+        self.assertEqual((owner.id, owner.pi_session), ("pi:abc", "abc"))
+
     def test_named_owner(self):
         owner = resolve_owner(None, {"DEVICELEASE_OWNER": "ci-job"})
         self.assertEqual(owner.id, "ci-job")
