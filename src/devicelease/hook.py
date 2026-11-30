@@ -1,14 +1,17 @@
 """Claude Code hook handlers. Each reads the hook's JSON from stdin. The Pi extension in
-`pi/devicelease.ts` calls the same handlers with the same JSON.
+`pi/devicelease.ts` calls the same handlers with the same JSON, and the `agy` handler translates
+Antigravity's hook JSON for them.
 
 A hook that fails must not block the session's tools, so every handler fails open: errors go to
 stderr and the tool call proceeds.
 """
 
+import io
 import json
 import os
 import re
 import sys
+from contextlib import redirect_stdout
 
 from devicelease import desktop, notify, paths, wipe
 from devicelease.bashparse import EXPLICIT, IMPLICIT, INVENTORY, USER_REQUESTED, Target, \
@@ -43,9 +46,14 @@ HUB_EMULATOR_ARGS = ["-no-window", "-no-audio"]
 
 def _lease(data: dict) -> Lease:
     # Pi's extension passes PI_SESSION_ID in the environment rather than a session_id field.
-    env = {"CLAUDE_CODE_SESSION_ID": data["session_id"]} if data.get("session_id") \
-        else {"PI_SESSION_ID": os.environ["PI_SESSION_ID"]} if os.environ.get("PI_SESSION_ID") \
-        else {}
+    if data.get("session_id"):
+        env = {"CLAUDE_CODE_SESSION_ID": data["session_id"]}
+    elif data.get("conversationId"):
+        env = {"ANTIGRAVITY_CONVERSATION_ID": data["conversationId"]}
+    elif os.environ.get("PI_SESSION_ID"):
+        env = {"PI_SESSION_ID": os.environ["PI_SESSION_ID"]}
+    else:
+        env = {}
     return Lease.create(env=env, cwd=data.get("cwd"))
 
 
@@ -290,6 +298,64 @@ def pi_handoffs(data: dict) -> None:
         json.dump({"message": "devicelease: " + " ".join(texts)}, sys.stdout)
 
 
+AGY_FILE_TOOLS = re.compile(r"write_.*|create_.*|edit_.*|.*replace.*|delete_.*|move|file_change")
+"""Antigravity tools that create, change or remove files. Their names are not documented, so
+the pattern is broad; the tools that only read are left out, since pre-write refuses any path
+in the guarded folders."""
+
+AGY_PATH_ARGS = ("Path", "TargetFile", "AbsolutePath", "FilePath", "File", "DirectoryPath",
+                 "Source", "Destination")
+
+
+def _run_claude_handler(handler, data: dict) -> dict:
+    """Runs a Claude Code handler and returns the hookSpecificOutput it printed, or {}."""
+    out = io.StringIO()
+    with redirect_stdout(out):
+        handler(data)
+    return json.loads(out.getvalue()).get("hookSpecificOutput", {}) if out.getvalue() else {}
+
+
+def _agy_pre_tool(data: dict, name: str, args: dict) -> None:
+    common = {"conversationId": data.get("conversationId"),
+              "cwd": args.get("Cwd") or data.get("cwd")}
+    if name == "run_command":
+        checks = [(pre_bash, {"command": args.get("CommandLine") or ""})]
+    elif AGY_FILE_TOOLS.fullmatch(name):
+        checks = [(pre_write, {"file_path": args[key]}) for key in AGY_PATH_ARGS
+                  if isinstance(args.get(key), str)]
+    else:
+        return
+    for handler, tool_input in checks:
+        output = _run_claude_handler(handler, {**common, "tool_input": tool_input})
+        decision = output.get("permissionDecision")
+        if decision in ("deny", "ask"):
+            # force_ask, because "ask" is skipped once the user allowed the command for good.
+            json.dump({"decision": "deny" if decision == "deny" else "force_ask",
+                       "reason": output.get("permissionDecisionReason", "devicelease")},
+                      sys.stdout)
+            return
+
+
+def agy(data: dict) -> None:
+    """Antigravity's hooks: checks before run_command and file tools, a heartbeat after
+    run_command, and hand-off notices before each model call. A hook that prints nothing leaves
+    the decision to Antigravity's own permission settings."""
+    event = data.get("hookEventName")
+    call = data.get("toolCall") or {}
+    name = call.get("name") or ""
+    if event == "PreToolUse":
+        _agy_pre_tool(data, name, call.get("args") or {})
+    elif event == "PostToolUse" and name == "run_command":
+        lease = _lease(data)
+        if lease.mine():
+            lease.heartbeat()
+    elif event == "PreInvocation":
+        notices = [handoff_notice(c) for c in _lease(data).take_handoff_notices()]
+        if notices:
+            json.dump({"injectSteps": [{"systemMessage": {
+                "systemMessage": "devicelease: " + " ".join(notices)}}]}, sys.stdout)
+
+
 def session_end(data: dict) -> None:
     lease = _lease(data)
     # T3 Code stops a thread's idle `claude` process after about 30 minutes and starts a new one
@@ -324,6 +390,7 @@ HANDLERS = {
     "heartbeat": heartbeat,
     "session-end": session_end,
     "pi-handoffs": pi_handoffs,
+    "agy": agy,
 }
 
 

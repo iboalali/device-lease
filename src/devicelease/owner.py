@@ -4,7 +4,10 @@ from dataclasses import dataclass
 from devicelease import t3
 
 HUMAN = "me"
-AGENT_NAMES = ("claude", "codex", "opencode", "pi")
+AGENT_NAMES = ("claude", "codex", "opencode", "pi", "agy")
+
+SESSION_VARIABLES = {"pi": "PI_SESSION_ID", "agy": "ANTIGRAVITY_CONVERSATION_ID"}
+"""The variable each harness sets to name its session in the commands it runs."""
 
 
 @dataclass(frozen=True)
@@ -16,6 +19,7 @@ class Owner:
     aliases: tuple[str, ...] = ()
     claude_session: str | None = None
     pi_session: str | None = None
+    agy_conversation: str | None = None
 
     @property
     def human(self) -> bool:
@@ -34,6 +38,12 @@ def resolve_owner(explicit: str | None = None, env=None) -> Owner:
     # same session, so the claim is never tied to a PID. Inside T3 Code the thread owns the claim,
     # and the claim ends when the thread is settled. The session ID stays an alias so claims made
     # before T3 Code recorded the session still count as this owner's.
+    # A harness started from another harness's shell inherits its session variable, so the
+    # nearest harness process decides which variable names the session.
+    if any(env.get(v) for v in SESSION_VARIABLES.values()):
+        nearest = agent_name(find_agent_ancestor())
+        if nearest in SESSION_VARIABLES and env.get(SESSION_VARIABLES[nearest]):
+            return _session_owner(nearest, env[SESSION_VARIABLES[nearest]])
     session = env.get("CLAUDE_CODE_SESSION_ID")
     if session:
         thread = t3.thread_for_session(session)
@@ -41,14 +51,9 @@ def resolve_owner(explicit: str | None = None, env=None) -> Owner:
             return Owner(f"t3:{thread}", t3_thread=thread, aliases=(session,),
                          claude_session=session)
         return Owner(session, claude_session=session)
-    # Pi resumes a session in a new process, so the session ID names the owner. The Pi process
-    # still ends the claim: the devicelease extension releases on shutdown, and a crash leaves a
-    # dead PID behind.
-    pi_session = env.get("PI_SESSION_ID")
-    if pi_session:
-        pid = find_agent_ancestor()
-        return Owner(f"pi:{pi_session}", pid, process_start(pid) if pid else None,
-                     pi_session=pi_session)
+    for harness, variable in SESSION_VARIABLES.items():
+        if env.get(variable):
+            return _session_owner(harness, env[variable])
     named = env.get("DEVICELEASE_OWNER")
     if named:
         return Owner(named)
@@ -57,6 +62,16 @@ def resolve_owner(explicit: str | None = None, env=None) -> Owner:
         return Owner(f"pid:{pid}", pid, process_start(pid))
     sid = os.getsid(0)
     return Owner(f"sid:{sid}", sid, process_start(sid))
+
+
+def _session_owner(harness: str, session: str) -> Owner:
+    """Pi and Antigravity resume a session in a new process, so the session ID names the owner.
+    The harness process still ends the claim: when it exits, its PID is dead."""
+    pid = find_agent_ancestor()
+    start = process_start(pid) if pid else None
+    if harness == "pi":
+        return Owner(f"pi:{session}", pid, start, pi_session=session)
+    return Owner(f"agy:{session}", pid, start, agy_conversation=session)
 
 
 def find_agent_ancestor() -> int | None:
@@ -71,7 +86,10 @@ def find_agent_ancestor() -> int | None:
     return None
 
 
-def _is_agent(pid: int) -> bool:
+def agent_name(pid: int | None) -> str | None:
+    """Which of AGENT_NAMES the process is, or None."""
+    if pid is None:
+        return None
     names = set()
     try:
         with open(f"/proc/{pid}/comm") as f:
@@ -79,12 +97,16 @@ def _is_agent(pid: int) -> bool:
         with open(f"/proc/{pid}/cmdline", "rb") as f:
             argv = f.read().split(b"\0")
     except OSError:
-        return False
+        return None
     # Node-based agents run as `node /path/to/codex ...`, so the script name counts too.
     for arg in argv[:2]:
         if arg:
             names.add(os.path.basename(arg.decode(errors="replace")))
-    return any(name in AGENT_NAMES for name in names)
+    return next((name for name in AGENT_NAMES if name in names), None)
+
+
+def _is_agent(pid: int) -> bool:
+    return agent_name(pid) is not None
 
 
 def _stat_fields(pid: int) -> list[str] | None:

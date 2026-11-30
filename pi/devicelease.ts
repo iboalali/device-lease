@@ -69,11 +69,6 @@ function runHook(
 }
 
 export default function (pi: ExtensionAPI) {
-	// devicelease prefers a Claude Code session ID over PI_SESSION_ID, because a `claude` started
-	// from Pi's shell is the inner session. A Pi started from Claude Code's shell inherits that
-	// ID, and its commands would act as the Claude Code session.
-	delete process.env.CLAUDE_CODE_SESSION_ID;
-
 	let poller: ReturnType<typeof setInterval> | undefined;
 	let polling = false;
 

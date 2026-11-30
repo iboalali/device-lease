@@ -406,6 +406,72 @@ class HookTest(unittest.TestCase):
         self.assertIn("uitest_api37 is free and now yours", output["message"])
         self.assertIsNone(self.pi_hook("pi-handoffs"))
 
+    def agy_cli(self, *args, conversation="conv-1"):
+        env = dict(self.env, ANTIGRAVITY_CONVERSATION_ID=conversation)
+        return subprocess.run([sys.executable, "-m", "devicelease", *args], cwd=self.workdir,
+                              env=env, capture_output=True, text=True, timeout=30)
+
+    def agy_hook(self, event, tool=None, conversation="conv-1", **args):
+        data = {"conversationId": conversation, "cwd": str(self.workdir), "hookEventName": event}
+        if tool:
+            data["toolCall"] = {"id": "toolu_1", "name": tool, "args": args}
+        result = subprocess.run([sys.executable, "-m", "devicelease", "hook", "agy"],
+                                input=json.dumps(data), env=self.env, capture_output=True,
+                                text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        return json.loads(result.stdout) if result.stdout else None
+
+    def test_agy_conversation_owns_its_claims(self):
+        self.agy_cli("claim", "uitest_api37")
+        self.assertEqual(self.holders(), {"uitest_api37": "agy:conv-1"})
+        command = "adb -s emulator-5554 shell ls"
+        self.assertIsNone(self.agy_hook("PreToolUse", "run_command", CommandLine=command))
+        output = self.agy_hook("PreToolUse", "run_command", conversation="conv-2",
+                               CommandLine=command)
+        self.assertEqual(output["decision"], "deny")
+        self.assertIn("taken by agy:conv-1", output["reason"])
+
+    def test_agy_user_requested_change_always_asks(self):
+        output = self.agy_hook("PreToolUse", "run_command", CommandLine=(
+            "DEVICELEASE_USER_REQUESTED=1 avdmanager delete avd -n uitest_api37"))
+        self.assertEqual(output["decision"], "force_ask")
+        self.assertIn("- delete AVD uitest_api37", output["reason"])
+
+    def test_agy_file_tools_are_kept_out_of_the_avd_folder(self):
+        config = f"{self.env['ANDROID_AVD_HOME']}/uitest_api37.avd/config.ini"
+        output = self.agy_hook("PreToolUse", "write_file", Path=config, Content="x")
+        self.assertEqual(output["decision"], "deny")
+        output = self.agy_hook("PreToolUse", "replace_file_content", TargetFile=config)
+        self.assertEqual(output["decision"], "deny")
+        self.assertIsNone(self.agy_hook("PreToolUse", "view_file", AbsolutePath=config))
+        self.assertIsNone(self.agy_hook("PreToolUse", "write_file",
+                                        Path=str(self.workdir / "notes.md")))
+
+    def test_agy_command_runs_in_its_own_cwd(self):
+        avd = self.env["ANDROID_AVD_HOME"]
+        output = self.agy_hook("PreToolUse", "run_command", CommandLine="rm -rf uitest_api37.avd",
+                               Cwd=avd)
+        self.assertEqual(output["decision"], "deny")
+
+    def test_agy_heartbeat_and_handoff_notice(self):
+        self.agy_cli("claim", "uitest_api37")
+        claim_file = Path(self.env["DEVICELEASE_STATE_DIR"]) / "claims" / "uitest_api37.json"
+        data = json.loads(claim_file.read_text())
+        data["heartbeatAt"] = "2000-01-01T00:00:00Z"
+        claim_file.write_text(json.dumps(data))
+        self.assertIsNone(self.agy_hook("PostToolUse", "run_command", CommandLine="ls"))
+        self.assertNotEqual(json.loads(claim_file.read_text())["heartbeatAt"],
+                            "2000-01-01T00:00:00Z")
+
+        self.cli("claim", "0A1B2C3D4E")
+        self.agy_cli("queue", "0A1B2C3D4E", "--wait", "--timeout", "0")
+        self.cli("release")
+        output = self.agy_hook("PreInvocation")
+        message = output["injectSteps"][0]["systemMessage"]["systemMessage"]
+        self.assertIn("0A1B2C3D4E was handed to you from the queue", message)
+        self.assertIsNone(self.agy_hook("PreInvocation"))
+
     def test_broken_input_fails_open(self):
         result = subprocess.run([sys.executable, "-m", "devicelease", "hook", "pre-bash"],
                                 input="not json", env=self.env, capture_output=True, text=True)

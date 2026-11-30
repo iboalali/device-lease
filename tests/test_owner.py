@@ -40,6 +40,19 @@ class OwnerTest(unittest.TestCase):
         owner = resolve_owner(None, {"PI_SESSION_ID": "abc", "DEVICELEASE_OWNER": "x"})
         self.assertEqual((owner.id, owner.pi_session), ("pi:abc", "abc"))
 
+    def test_antigravity_conversation_owns_the_claim(self):
+        owner = resolve_owner(None, {"ANTIGRAVITY_CONVERSATION_ID": "c1"})
+        self.assertEqual((owner.id, owner.agy_conversation), ("agy:c1", "c1"))
+
+    def test_nearest_harness_names_the_session(self):
+        env = {"CLAUDE_CODE_SESSION_ID": "outer", "ANTIGRAVITY_CONVERSATION_ID": "c1"}
+        self.assertEqual(resolve_owner(None, env).id, "outer")
+        with mock.patch("devicelease.owner.find_agent_ancestor", return_value=42), \
+                mock.patch("devicelease.owner.agent_name", return_value="agy"), \
+                mock.patch("devicelease.owner.process_start", return_value=7):
+            owner = resolve_owner(None, env)
+        self.assertEqual((owner.id, owner.pid), ("agy:c1", 42))
+
     def test_named_owner(self):
         owner = resolve_owner(None, {"DEVICELEASE_OWNER": "ci-job"})
         self.assertEqual(owner.id, "ci-job")

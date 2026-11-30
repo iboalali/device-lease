@@ -2,7 +2,7 @@
 
 Shared Android device claims for agent sessions.
 
-Several coding agents on one machine (Claude Code in a terminal, Claude Code in T3 Code, Pi, opencode) often want the same phone or emulator. devicelease gives each session a way to see which devices exist, claim one for the length of its work, and leave the others alone. Hooks block device commands on a device the session has not claimed, and claims end on their own when a session or T3 Code thread is done.
+Several coding agents on one machine (Claude Code in a terminal, Claude Code in T3 Code, Pi, Antigravity, opencode) often want the same phone or emulator. devicelease gives each session a way to see which devices exist, claim one for the length of its work, and leave the others alone. Hooks block device commands on a device the session has not claimed, and claims end on their own when a session or T3 Code thread is done.
 
 Linux only, Android only (physical devices and emulators), Python 3.11 or newer with no dependencies.
 
@@ -69,7 +69,7 @@ When a device is taken, the message says how to wait for it, worded for where th
 | Claude Code inside T3 Code | `devicelease queue <id> --wait`, run with Bash `run_in_background`, then the agent ends its turn | The command exits when the device is yours, which wakes the thread. A running background command keeps the thread alive past T3 Code's 30-minute idle limit. |
 | Claude Code in a terminal | `devicelease queue <id>`, then keep working | A message from a headless `claude -p --model haiku` run, sent by `devicelease watch` |
 | Pi | `devicelease queue <id>`, then keep working | The devicelease extension checks for a hand-off every 15 seconds and starts a turn with the message, after booting a pool emulator |
-| Codex, opencode, scripts | `devicelease queue <id> --wait` | The command returns |
+| Antigravity, Codex, opencode, scripts | `devicelease queue <id> --wait` | The command returns |
 
 - `--wait` exits 0 with `<id> is free and now yours (serial ...)`, 3 with "still queued" after 115 minutes (below the 2-hour limit of a background command, run it again to keep the place), and 1 when the entry ended. Ctrl-C leaves the queue.
 - First come, first served, across named and `--any` waiters. A direct `claim` cannot jump the queue.
@@ -88,10 +88,13 @@ When a device is taken, the message says how to wait for it, worded for where th
 | Claude Code in a terminal | the session ID | the session exits, or 30 minutes pass without a heartbeat |
 | `DEVICELEASE_OWNER=<name>` set | that name | 30 minutes pass without a heartbeat |
 | Pi | `pi:<session id>` | Pi exits or switches to another session, or 30 minutes without a heartbeat |
+| Antigravity (`agy`) | `agy:<conversation id>` | `agy` exits, or 30 minutes without a heartbeat |
 | Codex or opencode | `pid:<agent process>` | the agent process exits, or 30 minutes without a heartbeat |
 | `--owner me` | you, by hand | the phone is unplugged or the emulator closes |
 
 A claim on a stopped emulator by `--owner me` also ends if the emulator never starts within 30 minutes.
+
+A harness started from another harness's shell inherits its session variable, for example `CLAUDE_CODE_SESSION_ID` in a Pi or `agy` started from Claude Code. The nearest harness process above the command (`pi` or `agy`) then decides which variable names the session.
 
 ## Policy
 
@@ -174,9 +177,28 @@ This links `pi/devicelease.ts` into `~/.pi/agent/extensions/` (or `$PI_CODING_AG
 - **After every `bash` call** the session's claims are refreshed, and a hand-off notice is added to the tool result.
 - **Every 15 seconds** the session checks for a device the queue handed it (`devicelease hook pi-handoffs`). Pi has no way in from outside, so this replaces the message the watcher sends to Claude Code. It boots a pool emulator first, and starts a turn with the result.
 - **When the session ends** (quit, `/new`, `/resume`, fork) its claims are released and it leaves the queue. `/reload` keeps them.
-- The extension removes `CLAUDE_CODE_SESSION_ID` from Pi's environment, so a Pi started from a Claude Code shell does not act as that Claude Code session.
 
 A hook that fails, times out or prints nothing lets the tool call through, as in Claude Code.
+
+### Antigravity
+
+```sh
+scripts/install-antigravity-hooks
+```
+
+This adds a `devicelease` entry to Antigravity's global `~/.gemini/config/hooks.json`, with a backup next to it, and keeps any other named hooks. All its handlers run `devicelease hook agy`, which translates Antigravity's hook JSON for the Claude Code handlers. The conversation owns its claims as `agy:<conversation id>`: hooks get the ID in `conversationId`, and commands the agent runs get it in `ANTIGRAVITY_CONVERSATION_ID`.
+
+- **Before every `run_command`** the same check as `pre-bash`, in the command's own `Cwd`. A command that needs approval (`DEVICELEASE_USER_REQUESTED=1`) returns `force_ask`, so an earlier "always allow" does not skip the question.
+- **Before the tools that write, edit, move or delete files** the same check as `pre-write` on each path argument. The matcher and `AGY_FILE_TOOLS` in `src/devicelease/hook.py` name them by pattern, because Antigravity does not document its tool names. Tools that only read are not checked.
+- **After every `run_command`** the conversation's claims are refreshed.
+- **Before every model call** (`PreInvocation`) a conversation that the queue handed a device is told so, once.
+- `--dangerously-skip-permissions` does not skip a `deny`.
+
+Antigravity has no session-end hook. A conversation's claims end when the `agy` process exits, or after 30 minutes without a heartbeat. Antigravity cannot be messaged from outside, so it waits for a taken device with `devicelease queue <id> --wait`.
+
+Antigravity blocks the tool call when a hook exits non-zero, unlike Claude Code. The hook command ends in `|| true`, so a broken devicelease prints nothing and lets the call through. A hook that times out (30 seconds) is likely to block as well; that case is not tested.
+
+This is tested with the `agy` CLI. The Antigravity IDE has its own hook support, which is not tested. Its agent process is probably not among the processes devicelease recognizes, and then its claims end only by the 30-minute heartbeat.
 
 ### Agent instructions
 
@@ -194,7 +216,7 @@ Devices and emulators on this machine are shared between agent sessions. `device
 - Never create, delete or change an emulator or a system image. Use an existing emulator, and queue for a busy one.
 ```
 
-Codex and opencode only get these instructions. Nothing blocks them, because the hooks exist in Claude Code and Pi only. Pi reads `~/.pi/agent/AGENTS.md`.
+Codex and opencode only get these instructions. Nothing blocks them, because the hooks exist in Claude Code, Pi and Antigravity only. Pi reads `~/.pi/agent/AGENTS.md`.
 
 ### Scripts and other tools
 

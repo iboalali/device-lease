@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+"""Adds the devicelease hooks to Antigravity's global ~/.gemini/config/hooks.json, which the
+CLI (`agy`) reads. Other named hooks in the file stay; a backup is kept next to it.
+
+Running it again replaces the `devicelease` entry instead of duplicating it.
+"""
+
+import json
+import os
+import shutil
+import sys
+from pathlib import Path
+
+HOOKS_FILE = Path.home() / ".gemini" / "config" / "hooks.json"
+# Antigravity blocks the tool call when a hook exits non-zero. `|| true` keeps a broken
+# devicelease from blocking every command: a crash prints nothing, which lets the call through.
+HANDLER = {"type": "command",
+           "command": str(Path.home() / ".local" / "bin" / "devicelease") + " hook agy || true",
+           "timeout": 30}
+
+# Antigravity runs a hook only for the tools its matcher names, so run_command and the file
+# tools go through Python and the reading tools don't. The file tool names match
+# AGY_FILE_TOOLS in src/devicelease/hook.py.
+ENTRY = {
+    "PreToolUse": [{
+        "matcher": "run_command|write_.*|create_.*|edit_.*|.*replace.*|delete_.*|move|file_change",
+        "hooks": [HANDLER],
+    }],
+    "PostToolUse": [{"matcher": "run_command", "hooks": [HANDLER]}],
+    "PreInvocation": [HANDLER],
+}
+
+
+def main() -> int:
+    hooks = json.loads(HOOKS_FILE.read_text()) if HOOKS_FILE.exists() else {}
+    hooks["devicelease"] = ENTRY
+    if HOOKS_FILE.exists():
+        backup = HOOKS_FILE.with_name("hooks.json.bak-devicelease")
+        shutil.copy2(HOOKS_FILE, backup)
+        print(f"Backup: {backup}")
+    HOOKS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    temp = HOOKS_FILE.with_name("hooks.json.tmp")
+    temp.write_text(json.dumps(hooks, indent=2) + "\n")
+    os.replace(temp, HOOKS_FILE)
+    print(f"Added the devicelease hook to {HOOKS_FILE}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
