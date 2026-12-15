@@ -148,6 +148,7 @@ This adds six hooks to `~/.claude/settings.json`, with a backup next to it. They
 - **An emulator boot in Bash** without `-gpu` (`emulator -avd X`, `android emulator start X`) is blocked, because the AVD's own setting is usually `auto`, which renders in software when the emulator runs headless. The message points to `devicelease claim X --boot`.
 - **T3 Code's `device_open`** claims the device it opens, and is blocked if another session holds it. **`device_close`** releases it. A stopped emulator is booted first, headless with the host GPU (`-gpu host -no-window -no-audio`), so T3 Code attaches to it instead of booting it with `-gpu auto`. If that boot exits early, the refusal gives the same advice as `claim`: cold boot it with `devicelease claim <id> --no-snapshot` in Bash, then call `device_open` again. A pool emulator that waits for its wipe is booted the same way, cold, with its data wiped and its `afterWipe` step run, and a failure is reported to the agent and as a desktop notification. This hook's timeout is 300 seconds to leave room for the boot.
 - **After every Bash or device tool call** the session's claims are refreshed.
+- **After every Bash or device tool call** Google's `android-cli` agent skill is corrected where `android update` reinstalled it: its `references/interact.md` documents `android screen resolve --screen`, which the CLI rejects, so devicelease rewrites it to `--screenshot`. It checks the copies under `~/.claude`, `~/.gemini`, `~/.gemini/antigravity`, `~/.android-studio`, `~/.agents` and `~/.copilot`, and changes nothing else in them. Pi and Antigravity run the same correction after each command.
 - **After every Bash or device tool call** a session that the queue handed a device is told so, once.
 - **When a session ends** its claims are released and it leaves the queue. Inside T3 Code the thread keeps them until it is settled, because T3 Code stops a thread's idle `claude` process after about 30 minutes and starts a new one when the thread goes on.
 - **Every hook** records the session's permission mode, which decides the mode of the queue's message sender.
@@ -190,7 +191,7 @@ This adds a `devicelease` entry to Antigravity's global `~/.gemini/config/hooks.
 
 - **Before every `run_command`** the same check as `pre-bash`, in the command's own `Cwd`. A command that needs approval (`DEVICELEASE_USER_REQUESTED=1`) returns `force_ask`, so an earlier "always allow" does not skip the question.
 - **Before the tools that write, edit, move or delete files** the same check as `pre-write` on each path argument. The matcher and `AGY_FILE_TOOLS` in `src/devicelease/hook.py` name them by pattern, because Antigravity does not document its tool names. Tools that only read are not checked.
-- **After every `run_command`** the conversation's claims are refreshed.
+- **After every `run_command`** the conversation's claims are refreshed and the `android-cli` skill is corrected, as for Claude Code.
 - **Before every model call** (`PreInvocation`) a conversation that the queue handed a device is told so, once.
 - `--dangerously-skip-permissions` does not skip a `deny`.
 

@@ -13,7 +13,7 @@ import re
 import sys
 from contextlib import redirect_stdout
 
-from devicelease import desktop, notify, paths, wipe
+from devicelease import desktop, notify, paths, skillfix, wipe
 from devicelease.bashparse import EXPLICIT, IMPLICIT, INVENTORY, USER_REQUESTED, Target, \
     device_targets
 from devicelease.claims import Claim
@@ -262,7 +262,15 @@ def post_device_close(data: dict) -> None:
         lease.release(opened[0].device)
 
 
+def _fix_android_cli_skill() -> None:
+    try:
+        skillfix.fix_android_cli_skill()
+    except OSError as e:
+        print(f"devicelease: could not fix the android-cli skill: {e!r}", file=sys.stderr)
+
+
 def heartbeat(data: dict) -> None:
+    _fix_android_cli_skill()
     lease = _lease(data)
     if lease.mine():
         lease.heartbeat()
@@ -346,6 +354,7 @@ def agy(data: dict) -> None:
     if event == "PreToolUse":
         _agy_pre_tool(data, name, call.get("args") or {})
     elif event == "PostToolUse" and name == "run_command":
+        _fix_android_cli_skill()
         lease = _lease(data)
         if lease.mine():
             lease.heartbeat()

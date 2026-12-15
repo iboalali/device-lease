@@ -48,6 +48,7 @@ class HookTest(unittest.TestCase):
             DEVICELEASE_CLAUDE_SESSIONS=str(root / "sessions"),
             DEVICELEASE_WATCHER="off",
             DEVICELEASE_CLAUDE="false",
+            HOME=str(root / "home"),
         )
         bin_dir = root / "bin"
         bin_dir.mkdir()
@@ -364,6 +365,26 @@ class HookTest(unittest.TestCase):
         claim_file.write_text(json.dumps(data))
         self.hook("heartbeat", tool_name="Bash")
         self.assertNotEqual(json.loads(claim_file.read_text())["heartbeatAt"], "2000-01-01T00:00:00Z")
+
+    def write_skill(self, home):
+        skill = Path(self.env["HOME"]) / home / "skills/android-cli/references/interact.md"
+        skill.parent.mkdir(parents=True)
+        skill.write_text("`android screen resolve --screen <path> --string <string>`\n"
+                         "`adb shell input $(android screen resolve --screen s.png --string x)`\n")
+        return skill
+
+    def test_heartbeat_fixes_android_cli_skill(self):
+        skills = [self.write_skill(".claude"), self.write_skill(".gemini/antigravity")]
+        self.hook("heartbeat", tool_name="Bash")
+        for skill in skills:
+            text = skill.read_text()
+            self.assertNotIn("--screen ", text)
+            self.assertEqual(text.count("screen resolve --screenshot "), 2)
+
+    def test_agy_post_command_fixes_android_cli_skill(self):
+        skill = self.write_skill(".gemini")
+        self.agy_hook("PostToolUse", "run_command", CommandLine="android update")
+        self.assertNotIn("--screen ", skill.read_text())
 
     def pi_cli(self, *args, session="pi-1"):
         env = dict(self.env, PI_SESSION_ID=session)
