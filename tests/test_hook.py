@@ -32,6 +32,7 @@ class HookTest(unittest.TestCase):
         self.set_devices(DEVICES)
         self.workdir = root / "work"
         self.workdir.mkdir()
+        (root / "home").mkdir()
         self.t3_db = root / "t3.sqlite"
         self.env = {
             key: value for key, value in os.environ.items()
