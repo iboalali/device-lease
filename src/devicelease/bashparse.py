@@ -34,7 +34,9 @@ ADB_HOST_COMMANDS = {
     "devices", "version", "help", "start-server", "kill-server", "connect", "disconnect", "pair",
     "mdns", "keygen", "host-features", "server-status", "track-devices", "nodaemon",
 }
-ANDROID_DEVICE_COMMANDS = {"install", "run", "layout", "screen"}
+ANDROID_DEVICE_COMMANDS = {"install", "run", "layout", "screen", "input", "device", "profiler"}
+ANDROID_COMMAND_GROUPS = {"screen", "input", "device", "profiler"}
+ANDROID_HOST_SUBCOMMANDS = {"screen resolve", "device remote", "profiler session list"}
 GRADLE_DEVICE_TASKS = ("connected", "install", "uninstall")
 GRADLE_OPTIONS_WITH_VALUE = {
     "-p", "--project-dir", "-b", "--build-file", "-c", "--settings-file", "-g",
@@ -260,7 +262,9 @@ def _android(words: list[str], env: dict[str, str], line: str) -> list[Target]:
         return []
     if command not in ANDROID_DEVICE_COMMANDS:
         return []
-    if command == "screen" and (len(args) < 2 or args[1] != "capture"):
+    if "-h" in args or "--help" in args or (command in ANDROID_COMMAND_GROUPS and len(args) < 2):
+        return []
+    if {" ".join(args[:2]), " ".join(args[:3])} & ANDROID_HOST_SUBCOMMANDS:
         return []
     found, device = _option_value(args, "--device")
     if found and device:
